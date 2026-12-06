@@ -8,23 +8,34 @@ export NORMAL="\033[0m"
 export NOME_IDE="MPLAB X IDE"
 export BIN_IDE="mplab_ide"
 export NOME_COMPILADOR="XC8 Compiler"
-URL_MICROCHIP="https://www.microchip.com"
-export URL_IDE="$(curl -A '' -sL 'https://www.microchip.com/en-us/tools-resources/develop/mplab-x-ide' | grep -oP 'https://[^"]*MPLABX-[^"]*linux-installer[^"]*')"
-export ULTIMA_VERSAO="v$(basename $URL_IDE | grep -oP '\d+(\.\d+)*')"
-export URL_ARQUIVO_IDE="${URL_MICROCHIP}$(curl -A '' -sL $URL_IDE | grep -oP '(?<=href=")[^"]*download[^"]*')"
-
-URLS_XC8="$(curl -A '' -sL 'https://www.microchip.com/en-us/tools-resources/archives/mplab-ecosystem' | grep -oE 'https?://.*xc8.*linux.*.run')"
-export ULTIMA_VERSAO_XC8="v$(echo "$URLS_XC8" | grep -Eo 'xc8-v[0-9]+\.[0-9]+' | sed -E 's/xc8-v([0-9]+\.[0-9]+)/\1/' | sort -V | tail -n1)"
-export URL_ARQUIVO_XC8="$(echo "$URLS_XC8" | grep "xc8-${ULTIMA_VERSAO_XC8}")"
-
-export DIR_INSTALACAO_IDE="/opt/microchip/mplabx/${ULTIMA_VERSAO}"
-export DIR_INSTALACAO_XC8="/opt/microchip/xc8/${ULTIMA_VERSAO_XC8}"
 export DIR_TEMP="/opt/microchip/temp"
+# A Microchip só entrega os arquivos se a requisição indicar a página oficial como origem
+export URL_REFERER="https://www.microchip.com/en-us/tools-resources/develop/mplab-x-ide"
 
-if [ -d "$DIR_INSTALACAO_IDE" ]; then
-    echo "A versão mais recente já está instalada."
+# O próprio MPLAB X consulta este feed para saber das novas versões
+RESPOSTA_FEED=$(curl -sL -m 60 "https://www.microchip.com/rss/Recent-MPLABXSoftware.xml")
+export URL_ARQUIVO_IDE=$(echo "$RESPOSTA_FEED" | grep -oP 'https://[^<]+/MPLABX-v[0-9.]+-linux-installer\.tar' | sort -V | tail -n 1)
+export URL_ARQUIVO_XC8=$(echo "$RESPOSTA_FEED" | grep -oP 'https://[^<]+/xc8-v[0-9.]+-full-install-linux-x64-installer\.run' | sort -V | tail -n 1)
+export ULTIMA_VERSAO=$(basename "$URL_ARQUIVO_IDE" | grep -oP 'MPLABX-\Kv[0-9.]+')
+export ULTIMA_VERSAO_XC8=$(basename "$URL_ARQUIVO_XC8" | grep -oP 'xc8-\Kv[0-9.]+')
+
+for URL in "$URL_ARQUIVO_IDE" "$URL_ARQUIVO_XC8"; do
+    if [ "$(curl -qgb "" -sI -m 20 -e "$URL_REFERER" -o /dev/null -w '%{http_code}' "$URL" 2>/dev/null)" != "200" ]; then
+        echo -e "\n${VERMELHO}Não foi possível obter o link de download do $NOME_IDE ou do $NOME_COMPILADOR.${NORMAL}"
+        echo -e "${VERMELHO}Pode ser um problema de conexão ou o site da Microchip mudou de estrutura.${NORMAL}\n"
+        exit 1
+    fi
+done
+
+export DIR_INSTALACAO_IDE="/opt/microchip/mplabx/$ULTIMA_VERSAO"
+export DIR_INSTALACAO_XC8="/opt/microchip/xc8/$ULTIMA_VERSAO_XC8"
+export EXECUTAVEL_IDE="$DIR_INSTALACAO_IDE/mplab_platform/bin/$BIN_IDE"
+export EXECUTAVEL_XC8="$DIR_INSTALACAO_XC8/bin/xc8-cc"
+
+if [ -x "$EXECUTAVEL_IDE" ] && [ -x "$EXECUTAVEL_XC8" ]; then
+    echo "A versão mais recente do $NOME_IDE e do $NOME_COMPILADOR já está instalada."
     echo "Versão atual: ${ULTIMA_VERSAO}"
-    
+
     while [[ "$RESPOSTA_INSTALAR_MPLABX" != [sSnN] ]]; do
         read -p "Deseja reinstalar? [s/n] " RESPOSTA_INSTALAR_MPLABX < /dev/tty
     done
@@ -40,30 +51,40 @@ sudo -E -- bash -c '
     set -e
     echo -e "\nBaixando $NOME_IDE $ULTIMA_VERSAO...\n"
     mkdir -p $DIR_TEMP
-    ARQUIVO_BAIXADO_IDE="$DIR_TEMP/$(basename $URL_IDE)"
-    wget -q -U "" --show-progress --read-timeout=5 --tries=0 -cO ${ARQUIVO_BAIXADO_IDE} ${URL_ARQUIVO_IDE}
+    ARQUIVO_BAIXADO_IDE="$DIR_TEMP/$(basename $URL_ARQUIVO_IDE)"
+    wget -q --no-cookies --referer="$URL_REFERER" --show-progress --read-timeout=5 --tries=0 -cO ${ARQUIVO_BAIXADO_IDE} ${URL_ARQUIVO_IDE}
 
-    echo -e "\nExtraindo o arquivo baixado \"$ARQUIVO_BAIXADO_IDE\" para \"$DIR_INSTALACAO_IDE\"...\n"
+    echo -e "\nExtraindo o arquivo baixado \"$ARQUIVO_BAIXADO_IDE\" para \"$DIR_TEMP\"...\n"
     pv ${ARQUIVO_BAIXADO_IDE} | tar -x -C "${DIR_TEMP}"
-  
-    echo -e "\nInstalando $NOME_IDE $ULTIMA_VERSAO em \"$DIR_INSTALACAO_IDE\". Este processo pode levar vários minutos. Por favor, aguarde...\n" 
+    rm -f ${ARQUIVO_BAIXADO_IDE}
+
+    echo -e "\nInstalando $NOME_IDE $ULTIMA_VERSAO em \"$DIR_INSTALACAO_IDE\". Este processo pode levar vários minutos. Por favor, aguarde...\n"
     rm -rf "$DIR_INSTALACAO_IDE"
     mkdir -p "$DIR_INSTALACAO_IDE"
-    bash ${DIR_TEMP}/MPLABX-${ULTIMA_VERSAO}-linux-installer.sh -- --mode unattended --unattendedmodeui minimal --installdir ${DIR_INSTALACAO_IDE} --installer-language pt_BR --collectInfo 0 --collectMyMicrochipInfo 0 2>/dev/null
+    bash ${DIR_TEMP}/MPLABX-${ULTIMA_VERSAO}-linux-installer.sh -- --mode unattended --unattendedmodeui minimal --installdir ${DIR_INSTALACAO_IDE} --installer-language pt_BR --collectInfo 0 --collectMyMicrochipInfo 0 2>/dev/null | tee "$DIR_TEMP/instalador.log"
+
+    # O instalador devolve código 0 mesmo quando aborta, então a saída também é verificada
+    grep -q "^Abort" "$DIR_TEMP/instalador.log" && exit 1
 
     echo -e "\nBaixando $NOME_COMPILADOR $ULTIMA_VERSAO_XC8...\n"
     ARQUIVO_BAIXADO_XC8="$DIR_TEMP/$(basename $URL_ARQUIVO_XC8)"
-    wget -q -U "" --show-progress --read-timeout=5 --tries=0 -cO ${ARQUIVO_BAIXADO_XC8} ${URL_ARQUIVO_XC8}
+    wget -q --no-cookies --referer="$URL_REFERER" --show-progress --read-timeout=5 --tries=0 -cO ${ARQUIVO_BAIXADO_XC8} ${URL_ARQUIVO_XC8}
     chmod +x ${ARQUIVO_BAIXADO_XC8}
 
     echo -e "\nInstalando $NOME_COMPILADOR $ULTIMA_VERSAO_XC8. Este processo pode levar vários minutos. Por favor, aguarde...\n"
     rm -rf "$DIR_INSTALACAO_XC8"
     mkdir -p "$DIR_INSTALACAO_XC8"
-    bash -c "${ARQUIVO_BAIXADO_XC8} --mode unattended --unattendedmodeui minimalWithDialogs --installer-language pt_BR --prefix ${DIR_INSTALACAO_XC8} --netservername localhost" 2>/dev/null
+    bash -c "${ARQUIVO_BAIXADO_XC8} --mode unattended --unattendedmodeui minimalWithDialogs --installer-language pt_BR --prefix ${DIR_INSTALACAO_XC8}" 2>/dev/null
 
     rm -f ${DIR_TEMP}/*
 ' < /dev/tty
 
-echo -e "O $NOME_IDE $ULTIMA_VERSAO e $NOME_COMPILADOR $ULTIMA_VERSAO_XC8 foram instalados com sucesso.\n"
-
-echo -e "${VERDE}Você pode iniciar o $NOME_IDE $ULTIMA_VERSAO a partir do menu ou executando o comando \"$BIN_IDE\" no terminal.${NORMAL}"
+RETORNO=$?
+if [ $RETORNO -eq 0 ] && [ -x "$EXECUTAVEL_IDE" ] && [ -x "$EXECUTAVEL_XC8" ]; then
+    echo -e "\n${VERDE}O $NOME_IDE $ULTIMA_VERSAO e $NOME_COMPILADOR $ULTIMA_VERSAO_XC8 foram instalados com sucesso.${NORMAL}\n"
+    echo -e "${VERDE}Você pode iniciar o $NOME_IDE $ULTIMA_VERSAO a partir do menu ou executando o comando \"$BIN_IDE\" no terminal.${NORMAL}"
+else
+    echo -e "\n${VERMELHO}Ocorreu um erro ao instalar o $NOME_IDE $ULTIMA_VERSAO e o $NOME_COMPILADOR $ULTIMA_VERSAO_XC8.${NORMAL}\n"
+    echo -e "${VERMELHO}Verifique o espaço em disco (são necessários cerca de 20 GB livres) e tente novamente.${NORMAL}"
+    exit 1
+fi
