@@ -19,6 +19,8 @@ Abaixo, será mostrado como instalar o IntelliJ IDEA Community e o IntelliJ IDEA
 
 ### IntelliJ IDEA Community (Descontinuado)
 
+**Observação**: A versão Community do IntelliJ IDEA foi descontinuada e não receberá mais atualizações. Agora tudo fica concentrado no IntelliJ IDEA Ultimate. Como forma de histórico, a versão Community ainda será mantida aqui enquanto ela estiver disponível.
+
 Para instalar a versão Community do IntelliJ IDEA, execute o seguinte comando:
 
 ```bash
